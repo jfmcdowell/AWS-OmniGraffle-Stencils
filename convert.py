@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import json
 import os
 import re
 import shutil
@@ -55,6 +56,53 @@ _WORD_ALIASES = {
     "Saas": "SaaS",            # EventBridge SaaS Partner Event
     "CopiIoT": "Copilot",      # ECS "Copilot" mangled to "CopiIoT" upstream
 }
+_PHRASE_ALIASES = {
+    "Amazon OpenSearch Service OpenSearch": "Amazon OpenSearch",
+}
+
+_CATEGORY_ALIASES = {
+    "Artificial Intelligence": "Machine Learning",
+    "Blockchain": "Misc / Other",
+    "Business Applications": "Misc / Other",
+    "Cloud Financial Management": "Misc / Other",
+    "Customer Enablement": "Misc / Other",
+    "Databases": "Databases",
+    "End User Computing": "End User Computing",
+    "Front End Web Mobile": "Front-End Web & Mobile",
+    "Games": "Misc / Other",
+    "General Icons": "Misc / Other",
+    "Internet Of Things": "IoT",
+    "Internet of Things": "IoT",
+    "Management Tools": "Management & Governance",
+    "Management Governance": "Management & Governance",
+    "Migration Modernization": "Migration & Transfer",
+    "Networking Content Delivery": "Networking & Content Delivery",
+    "Quantum Technologies": "Misc / Other",
+    "Satellite": "Misc / Other",
+    "Security Identity": "Security, Identity & Compliance",
+}
+
+_LUCID_CATEGORY_ORDER = [
+    "All Services",
+    "General / Groups",
+    "Compute",
+    "Containers",
+    "Storage",
+    "Databases",
+    "Networking & Content Delivery",
+    "Security, Identity & Compliance",
+    "Management & Governance",
+    "Application Integration",
+    "Analytics",
+    "Machine Learning",
+    "Developer Tools",
+    "Migration & Transfer",
+    "Front-End Web & Mobile",
+    "End User Computing",
+    "Media Services",
+    "IoT",
+    "Misc / Other",
+]
 
 
 def _spaced(segment: str) -> str:
@@ -98,10 +146,51 @@ def derive_name(stem: str) -> str:
                   "Identity and Access Management", name)
     for wrong, right in _WORD_ALIASES.items():
         name = re.sub(rf"\b{re.escape(wrong)}\b", right, name)
+    for wrong, right in _PHRASE_ALIASES.items():
+        name = re.sub(rf"\b{re.escape(wrong)}\b", right, name)
 
     if not name or name.isdigit():            # degenerate fallback
         name = _spaced(stem.replace("_", " "))
     return re.sub(r"\s+", " ", name).strip()
+
+
+def normalize_category(category: str) -> str:
+    return _CATEGORY_ALIASES.get(category, category)
+
+
+def service_id(name: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    return re.sub(r"-+", "-", slug)
+
+
+def stencil_filename(name: str) -> str:
+    return re.sub(r"\s*/\s*", " - ", name)
+
+
+def load_metadata(path: Path | None) -> dict[str, dict]:
+    if path is None:
+        path = Path(__file__).with_name("metadata") / "aws-services.json"
+    if not path.exists():
+        return {}
+    with path.open(encoding="utf-8") as file:
+        entries = json.load(file)
+    metadata: dict[str, dict] = {}
+    for entry in entries:
+        for key in {entry["officialName"], entry.get("displayName", "")}:
+            if key:
+                metadata[key.lower()] = entry
+    return metadata
+
+
+def searchable_name(name: str, metadata: dict[str, dict], category: str | None = None) -> str:
+    entry = metadata.get(name.lower())
+    if not entry:
+        return name
+    parts = [entry.get("displayName") or entry["officialName"]]
+    parts.extend(alias for alias in entry.get("aliases", []) if alias not in parts)
+    if category:
+        parts.append(normalize_category(category))
+    return " / ".join(dict.fromkeys(parts))
 
 
 def is_dark(path: Path) -> bool:
@@ -162,6 +251,17 @@ def rtf_notes(text: str) -> str:
     )
 
 
+def rtf_label(text: str) -> str:
+    safe = text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
+    return (
+        "{\\rtf1\\ansi\\ansicpg1252\\cocoartf2512\n"
+        "{\\fonttbl\\f0\\fswiss\\fcharset0 Helvetica;}\n"
+        "{\\colortbl;\\red0\\green0\\blue0;}\n"
+        "\\pard\\qc\\partightenfactor0\n\n"
+        f"\\f0\\fs32 \\cf1 {safe}}}"
+    )
+
+
 _MAGNETS = (
     "                    <array>\n"
     "                        <string>{1, 1}</string>\n"
@@ -217,15 +317,184 @@ def graphic_dict(idx: int, bounds: str, name: str, notes: str) -> str:
                 </dict>"""
 
 
+_BOUNDS_RE = re.compile(
+    r"\{\{([\d.]+), ([\d.]+)\}, \{([\d.]+), ([\d.]+)\}\}"
+)
+
+
+def parse_bounds(bounds: str) -> tuple[float, float, float, float]:
+    m = _BOUNDS_RE.fullmatch(bounds)
+    if not m:
+        raise ValueError(f"unexpected bounds format: {bounds}")
+    return tuple(float(part) for part in m.groups())
+
+
+def labeled_graphic_dict(idx: int, image_id: int, bounds: str,
+                         name: str, notes: str) -> str:
+    x, y, w, h = parse_bounds(bounds)
+    label_h = 30.0
+    gap = 2.0
+    group_w = max(w, 160.0)
+    image_x = x + ((group_w - w) / 2.0)
+    image_bounds = (f"{{{{{fmt_num(image_x)}, {fmt_num(y)}}}, "
+                    f"{{{fmt_num(w)}, {fmt_num(h)}}}}}")
+    label_bounds = (f"{{{{{fmt_num(x)}, {fmt_num(y + h + gap)}}}, "
+                    f"{{{fmt_num(group_w)}, {fmt_num(label_h)}}}}}")
+    group_bounds = (f"{{{{{fmt_num(x)}, {fmt_num(y)}}}, "
+                    f"{{{fmt_num(group_w)}, {fmt_num(h + gap + label_h)}}}}}")
+    group_id = (idx * 3) + 1
+    image_graphic_id = group_id + 1
+    text_graphic_id = group_id + 2
+    return f"""                <dict>
+                    <key>Bounds</key>
+                    <string>{group_bounds}</string>
+                    <key>Class</key>
+                    <string>Group</string>
+                    <key>Graphics</key>
+                    <array>
+                        <dict>
+                            <key>Bounds</key>
+                            <string>{image_bounds}</string>
+                            <key>Class</key>
+                            <string>ShapedGraphic</string>
+                            <key>ID</key>
+                            <integer>{image_graphic_id}</integer>
+                            <key>ImageID</key>
+                            <integer>{image_id}</integer>
+                            <key>ManualSizeImage</key>
+                            <string>NO</string>
+                            <key>Magnets</key>
+{_MAGNETS}
+                            <key>Name</key>
+                            <string>{xml_escape(name)}</string>
+                            <key>Notes</key>
+                            <string>{xml_escape(notes)}</string>
+                            <key>StretchImage</key>
+                            <true/>
+                            <key>Style</key>
+                            <dict>
+                                <key>fill</key>
+                                <dict>
+                                    <key>Draws</key>
+                                    <string>NO</string>
+                                </dict>
+                                <key>shadow</key>
+                                <dict>
+                                    <key>Draws</key>
+                                    <string>NO</string>
+                                </dict>
+                                <key>stroke</key>
+                                <dict>
+                                    <key>Draws</key>
+                                    <string>NO</string>
+                                </dict>
+                            </dict>
+                        </dict>
+                        <dict>
+                            <key>Bounds</key>
+                            <string>{label_bounds}</string>
+                            <key>Class</key>
+                            <string>ShapedGraphic</string>
+                            <key>FitText</key>
+                            <string>Vertical</string>
+                            <key>Flow</key>
+                            <string>Resize</string>
+                            <key>FontInfo</key>
+                            <dict>
+                                <key>Color</key>
+                                <dict>
+                                    <key>space</key>
+                                    <string>gg22</string>
+                                    <key>w</key>
+                                    <string>0</string>
+                                </dict>
+                                <key>Font</key>
+                                <string>Helvetica</string>
+                                <key>Size</key>
+                                <real>17</real>
+                            </dict>
+                            <key>ID</key>
+                            <integer>{text_graphic_id}</integer>
+                            <key>Name</key>
+                            <string>{xml_escape(name)}</string>
+                            <key>Style</key>
+                            <dict>
+                                <key>fill</key>
+                                <dict>
+                                    <key>Draws</key>
+                                    <string>NO</string>
+                                </dict>
+                                <key>shadow</key>
+                                <dict>
+                                    <key>Draws</key>
+                                    <string>NO</string>
+                                </dict>
+                                <key>stroke</key>
+                                <dict>
+                                    <key>Draws</key>
+                                    <string>NO</string>
+                                </dict>
+                            </dict>
+                            <key>Text</key>
+                            <dict>
+                                <key>Align</key>
+                                <integer>1</integer>
+                                <key>Pad</key>
+                                <real>0.0</real>
+                                <key>Text</key>
+                                <string>{xml_escape(rtf_label(name))}</string>
+                                <key>TextAlongPathGlyphAnchor</key>
+                                <string>center</string>
+                                <key>VerticalPad</key>
+                                <real>0.0</real>
+                            </dict>
+                        </dict>
+                    </array>
+                    <key>ID</key>
+                    <integer>{group_id}</integer>
+                    <key>Magnets</key>
+{_MAGNETS}
+                    <key>Name</key>
+                    <string>{xml_escape(name)}</string>
+                    <key>Notes</key>
+                    <string>{xml_escape(notes)}</string>
+                    <key>Style</key>
+                    <dict>
+                        <key>fill</key>
+                        <dict>
+                            <key>Draws</key>
+                            <string>NO</string>
+                        </dict>
+                        <key>shadow</key>
+                        <dict>
+                            <key>Draws</key>
+                            <string>NO</string>
+                        </dict>
+                        <key>stroke</key>
+                        <dict>
+                            <key>Draws</key>
+                            <string>NO</string>
+                        </dict>
+                    </dict>
+                </dict>"""
+
+
 def build_plist(items: list[dict], image_ext: str,
-                canvas_w: float, canvas_h: float) -> bytes:
+                canvas_w: float, canvas_h: float,
+                visible_labels: bool = False) -> bytes:
     """items: list of {bounds, name, notes}. Returns gzipped plist bytes."""
     n = len(items)
     cw, ch = fmt_num(canvas_w), fmt_num(canvas_h)
-    graphics = "\n".join(
-        graphic_dict(i + 1, it["bounds"], it["name"], it["notes"])
-        for i, it in enumerate(items)
-    )
+    if visible_labels:
+        graphics = "\n".join(
+            labeled_graphic_dict(i, i + 1, it["bounds"], it["name"], it["notes"])
+            for i, it in enumerate(items)
+        )
+    else:
+        graphics = "\n".join(
+            graphic_dict(i + 1, it["bounds"], it["name"], it["notes"])
+            for i, it in enumerate(items)
+        )
     link_back = "\n".join("        <dict/>" for _ in range(n))
     image_list = "\n".join(
         f"        <string>image{i + 1}.{image_ext}</string>" for i in range(n)
@@ -385,7 +654,10 @@ GRID_COLS = 10
 GRID_GAP = 20.0
 
 
-def build_stencil(svgs: list[Path], out_dir: Path, as_png: bool) -> int:
+def build_stencil(svgs: list[Path], out_dir: Path, as_png: bool,
+                  visible_labels: bool = False,
+                  metadata: dict[str, dict] | None = None,
+                  category: str | None = None) -> int:
     """Render every svg in `svgs` into a single .gstencil at out_dir."""
     if not svgs:
         return 0
@@ -407,8 +679,9 @@ def build_stencil(svgs: list[Path], out_dir: Path, as_png: bool) -> int:
         sizes = list(pool.map(work, enumerate(svgs)))
 
     # uniform cell sized to the largest icon, so mixed sizes never overlap
-    cell_w = max(w for w, h in sizes) + GRID_GAP
-    cell_h = max(h for w, h in sizes) + GRID_GAP
+    label_h = 36.0 if visible_labels else 0.0
+    cell_w = max(max(w, 160.0) if visible_labels else w for w, h in sizes) + GRID_GAP
+    cell_h = max(h for w, h in sizes) + GRID_GAP + label_h
 
     items = []
     max_right = max_bottom = 0.0
@@ -417,14 +690,15 @@ def build_stencil(svgs: list[Path], out_dir: Path, as_png: bool) -> int:
         x = col * cell_w
         y = row * cell_h
         max_right = max(max_right, x + w)
-        max_bottom = max(max_bottom, y + h)
+        max_bottom = max(max_bottom, y + h + label_h)
         bounds = (f"{{{{{fmt_num(x)}, {fmt_num(y)}}}, "
                   f"{{{fmt_num(w)}, {fmt_num(h)}}}}}")
-        name = derive_name(svg.stem)
+        official_name = derive_name(svg.stem)
+        name = searchable_name(official_name, metadata or {}, category)
         items.append({"bounds": bounds, "name": name, "notes": name})
 
     (out_dir / "data.plist").write_bytes(
-        build_plist(items, ext, max_right, max_bottom))
+        build_plist(items, ext, max_right, max_bottom, visible_labels))
     return len(items)
 
 
@@ -440,6 +714,28 @@ def sorted_svgs(paths) -> list[Path]:
                   f"dropping {p.name}", file=sys.stderr)
             continue
         seen[key] = p  # first (alphabetical) wins
+    return [seen[k] for k in sorted(seen, key=str.lower)]
+
+
+def with_category_icons(groups: list[tuple[str, list[Path]]],
+                        category_icons: list[Path]) -> list[tuple[str, list[Path]]]:
+    icons_by_name = {normalize_category(derive_name(icon.stem)): icon for icon in category_icons}
+    merged: list[tuple[str, list[Path]]] = []
+    for label, svgs in groups:
+        category = normalize_category(label)
+        icon = icons_by_name.get(category)
+        merged.append((label, ([icon] if icon else []) + svgs))
+    return merged
+
+
+def dedupe_svgs(svgs: list[Path]) -> list[Path]:
+    """Deduplicate a mixed list by derived OmniGraffle name."""
+    seen: dict[str, Path] = {}
+    for svg in svgs:
+        key = derive_name(svg.stem)
+        if key in seen:
+            continue
+        seen[key] = svg
     return [seen[k] for k in sorted(seen, key=str.lower)]
 
 
@@ -511,34 +807,45 @@ def collect_category(root: Path, size: str) -> list[Path]:
     return sorted_svgs(size_dir.glob("*.svg"))
 
 
-def do_service(root: Path, out: Path, as_png: bool, size: str) -> list[str]:
+def do_service(root: Path, out: Path, as_png: bool, size: str,
+               visible_labels: bool, metadata: dict[str, dict]) -> list[str]:
     dest = out / "Architecture Service Icons"
-    return [f"  Service/{label}: {build_stencil(svgs, dest / f'{label}.gstencil', as_png)}"
-            for label, svgs in collect_service(root, size)]
+    groups = collect_service(root, size)
+    return [
+        f"  Service/{normalize_category(label)}: {build_stencil(svgs, dest / f'{normalize_category(label)}.gstencil', as_png, visible_labels, metadata, label)}"
+        for label, svgs in groups
+    ]
 
 
-def do_resource(root: Path, out: Path, as_png: bool) -> list[str]:
+def do_resource(root: Path, out: Path, as_png: bool,
+                visible_labels: bool, metadata: dict[str, dict]) -> list[str]:
     dest = out / "Resource Icons"
-    return [f"  Resource/{label}: {build_stencil(svgs, dest / f'{label}.gstencil', as_png)}"
-            for label, svgs in collect_resource(root)]
+    groups = collect_resource(root)
+    return [
+        f"  Resource/{normalize_category(label)}: {build_stencil(svgs, dest / f'{normalize_category(label)}.gstencil', as_png, visible_labels, metadata, label)}"
+        for label, svgs in groups
+    ]
 
 
-def do_group(root: Path, out: Path, as_png: bool) -> list[str]:
+def do_group(root: Path, out: Path, as_png: bool,
+             visible_labels: bool) -> list[str]:
     svgs = collect_group(root)
     if not svgs:
         return []
-    return [f"  Group Icons: {build_stencil(svgs, out / 'Group Icons.gstencil', as_png)}"]
+    return [f"  Group Icons: {build_stencil(svgs, out / 'Group Icons.gstencil', as_png, visible_labels)}"]
 
 
-def do_category(root: Path, out: Path, as_png: bool, size: str) -> list[str]:
+def do_category(root: Path, out: Path, as_png: bool, size: str,
+                visible_labels: bool) -> list[str]:
     svgs = collect_category(root, size)
     if not svgs:
         return []
-    return [f"  Category Icons: {build_stencil(svgs, out / 'Category Icons.gstencil', as_png)}"]
+    return [f"  Category Icons: {build_stencil(svgs, out / 'Category Icons.gstencil', as_png, visible_labels)}"]
 
 
 def do_combined(root: Path, out: Path, as_png: bool,
-                service_size: str, category_size: str) -> list[str]:
+                service_size: str, category_size: str,
+                visible_labels: bool, metadata: dict[str, dict]) -> list[str]:
     """One big stencil holding every icon from all four collections."""
     svgs: list[Path] = []
     for _, group in collect_service(root, service_size):
@@ -549,8 +856,48 @@ def do_combined(root: Path, out: Path, as_png: bool,
     svgs += collect_category(root, category_size)
     if not svgs:
         return []
-    n = build_stencil(svgs, out / "AWS All Icons.gstencil", as_png)
+    n = build_stencil(svgs, out / "AWS All Icons.gstencil", as_png,
+                      visible_labels, metadata, "All Services")
     return [f"  AWS All Icons: {n}"]
+
+
+def lucid_groups(root: Path, service_size: str,
+                 category_size: str) -> list[tuple[str, list[Path]]]:
+    """Return Lucid-style AWS category groups.
+
+    The source AWS pack splits services, resources, group icons, and category
+    badges into separate folders. This folds them into one category vocabulary
+    so OmniGraffle's stencil sidebar behaves more like Lucidchart's AWS picker.
+    """
+    grouped: dict[str, list[Path]] = {category: [] for category in _LUCID_CATEGORY_ORDER}
+    grouped["General / Groups"] = collect_group(root)
+
+    for label, svgs in collect_service(root, service_size):
+        grouped.setdefault(normalize_category(label), []).extend(svgs)
+    for label, svgs in collect_resource(root):
+        grouped.setdefault(normalize_category(label), []).extend(svgs)
+
+    category_icons = collect_category(root, category_size)
+    groups = [(category, dedupe_svgs(svgs)) for category, svgs in grouped.items() if svgs]
+    return with_category_icons(groups, category_icons)
+
+
+def do_lucid(root: Path, out: Path, as_png: bool,
+             service_size: str, category_size: str,
+             metadata: dict[str, dict]) -> list[str]:
+    groups = lucid_groups(root, service_size, category_size)
+    log: list[str] = []
+    all_svgs: list[Path] = []
+    for category, svgs in groups:
+        n = build_stencil(svgs, out / f"AWS - {stencil_filename(category)}.gstencil", as_png,
+                          visible_labels=True, metadata=metadata, category=category)
+        log.append(f"  AWS - {category}: {n}")
+        all_svgs.extend(svgs)
+
+    all_svgs = dedupe_svgs(all_svgs)
+    n = build_stencil(all_svgs, out / "AWS - All Services.gstencil", as_png,
+                      visible_labels=True, metadata=metadata, category="All Services")
+    return [f"  AWS - All Services: {n}"] + log
 
 
 # --- main -------------------------------------------------------------------
@@ -571,6 +918,12 @@ def main() -> int:
                     help="which category-icon size to embed (default 64)")
     ap.add_argument("--png", action="store_true",
                     help="embed raster PNG instead of vector PDF")
+    ap.add_argument("--visible-labels", action="store_true",
+                    help="drop each stencil item as an icon with a visible label below it")
+    ap.add_argument("--lucid", action="store_true",
+                    help="generate Lucid-style AWS stencils with aliases and category badges folded into category stencils")
+    ap.add_argument("--metadata", type=Path,
+                    help="metadata JSON file with official names and aliases")
     ap.add_argument("--clean", action="store_true",
                     help="remove the output directory before generating")
     args = ap.parse_args()
@@ -582,6 +935,20 @@ def main() -> int:
     if not args.source.is_dir():
         print(f"error: {args.source} is not a directory", file=sys.stderr)
         return 1
+
+    metadata = load_metadata(args.metadata)
+
+    if args.lucid:
+        if args.clean and args.output.exists():
+            shutil.rmtree(args.output)
+        args.output.mkdir(parents=True, exist_ok=True)
+        print("Building Lucid-style AWS stencils ...")
+        log = do_lucid(args.source, args.output, args.png, args.service_size,
+                       args.category_size, metadata)
+        print("\n".join(log))
+        total = sum(int(line.rsplit(": ", 1)[1]) for line in log)
+        print(f"\nDone: {len(log)} stencils, {total} icons -> {args.output}")
+        return 0
 
     want = set(args.only) if args.only else {"service", "resource", "group", "category"}
     if args.combined:
@@ -606,20 +973,24 @@ def main() -> int:
     log: list[str] = []
     if "service" in want:
         print("Building service icons ...")
-        log += do_service(args.source, args.output, args.png, args.service_size)
+        log += do_service(args.source, args.output, args.png, args.service_size,
+                          args.visible_labels, metadata)
     if "resource" in want:
         print("Building resource icons ...")
-        log += do_resource(args.source, args.output, args.png)
+        log += do_resource(args.source, args.output, args.png, args.visible_labels,
+                           metadata)
     if "group" in want:
         print("Building group icons ...")
-        log += do_group(args.source, args.output, args.png)
+        log += do_group(args.source, args.output, args.png, args.visible_labels)
     if "category" in want:
         print("Building category icons ...")
-        log += do_category(args.source, args.output, args.png, args.category_size)
+        log += do_category(args.source, args.output, args.png, args.category_size,
+                           args.visible_labels)
     if "combined" in want:
         print("Building combined stencil ...")
         log += do_combined(args.source, args.output, args.png,
-                           args.service_size, args.category_size)
+                           args.service_size, args.category_size,
+                           args.visible_labels, metadata)
 
     print("\n".join(log))
     total = sum(int(line.rsplit(": ", 1)[1]) for line in log)

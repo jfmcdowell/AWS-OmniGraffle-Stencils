@@ -1,0 +1,261 @@
+[
+  {
+    "serviceId": "aws-lambda",
+    "officialName": "AWS Lambda",
+    "displayName": "AWS Lambda",
+    "category": "Compute",
+    "aliases": ["Lambda"]
+  },
+  {
+    "serviceId": "amazon-ec2",
+    "officialName": "Amazon EC2",
+    "displayName": "Amazon EC2",
+    "category": "Compute",
+    "aliases": ["EC2", "Elastic Compute Cloud"]
+  },
+  {
+    "serviceId": "amazon-ebs",
+    "officialName": "Amazon Elastic Block Store",
+    "displayName": "Amazon Elastic Block Store",
+    "category": "Storage",
+    "aliases": ["EBS", "Elastic Block Store"]
+  },
+  {
+    "serviceId": "amazon-efs",
+    "officialName": "Amazon EFS",
+    "displayName": "Amazon Elastic File System",
+    "category": "Storage",
+    "aliases": ["EFS", "Elastic File System"]
+  },
+  {
+    "serviceId": "amazon-s3",
+    "officialName": "Amazon Simple Storage Service",
+    "displayName": "Amazon Simple Storage Service",
+    "category": "Storage",
+    "aliases": ["S3", "Simple Storage Service"]
+  },
+  {
+    "serviceId": "amazon-rds",
+    "officialName": "Amazon RDS",
+    "displayName": "Amazon RDS",
+    "category": "Databases",
+    "aliases": ["RDS", "Relational Database Service"]
+  },
+  {
+    "serviceId": "amazon-dynamodb",
+    "officialName": "Amazon DynamoDB",
+    "displayName": "Amazon DynamoDB",
+    "category": "Databases",
+    "aliases": ["DynamoDB", "DDB"]
+  },
+  {
+    "serviceId": "amazon-aurora",
+    "officialName": "Amazon Aurora",
+    "displayName": "Amazon Aurora",
+    "category": "Databases",
+    "aliases": ["Aurora"]
+  },
+  {
+    "serviceId": "amazon-vpc",
+    "officialName": "Amazon Virtual Private Cloud",
+    "displayName": "Amazon Virtual Private Cloud",
+    "category": "Networking & Content Delivery",
+    "aliases": ["VPC", "Virtual Private Cloud"]
+  },
+  {
+    "serviceId": "amazon-route-53",
+    "officialName": "Amazon Route 53",
+    "displayName": "Amazon Route 53",
+    "category": "Networking & Content Delivery",
+    "aliases": ["Route 53", "Route53", "DNS"]
+  },
+  {
+    "serviceId": "amazon-cloudfront",
+    "officialName": "Amazon CloudFront",
+    "displayName": "Amazon CloudFront",
+    "category": "Networking & Content Delivery",
+    "aliases": ["CloudFront", "CDN"]
+  },
+  {
+    "serviceId": "elastic-load-balancing",
+    "officialName": "Elastic Load Balancing",
+    "displayName": "Elastic Load Balancing",
+    "category": "Networking & Content Delivery",
+    "aliases": ["ELB", "ALB", "NLB", "CLB", "Load Balancer"]
+  },
+  {
+    "serviceId": "aws-nat-gateway",
+    "officialName": "Amazon VPC NAT Gateway",
+    "displayName": "NAT Gateway",
+    "category": "Networking & Content Delivery",
+    "aliases": ["NAT Gateway", "NAT", "NATGW"]
+  },
+  {
+    "serviceId": "aws-transit-gateway",
+    "officialName": "AWS Transit Gateway",
+    "displayName": "AWS Transit Gateway",
+    "category": "Networking & Content Delivery",
+    "aliases": ["Transit Gateway", "TGW"]
+  },
+  {
+    "serviceId": "amazon-api-gateway",
+    "officialName": "Amazon API Gateway",
+    "displayName": "Amazon API Gateway",
+    "category": "Networking & Content Delivery",
+    "aliases": ["API Gateway", "APIGW"]
+  },
+  {
+    "serviceId": "amazon-sqs",
+    "officialName": "Amazon Simple Queue Service",
+    "displayName": "Amazon Simple Queue Service",
+    "category": "Application Integration",
+    "aliases": ["SQS", "Simple Queue Service"]
+  },
+  {
+    "serviceId": "amazon-sns",
+    "officialName": "Amazon Simple Notification Service",
+    "displayName": "Amazon Simple Notification Service",
+    "category": "Application Integration",
+    "aliases": ["SNS", "Simple Notification Service"]
+  },
+  {
+    "serviceId": "amazon-eventbridge",
+    "officialName": "Amazon EventBridge",
+    "displayName": "Amazon EventBridge",
+    "category": "Application Integration",
+    "aliases": ["EventBridge", "CloudWatch Events"]
+  },
+  {
+    "serviceId": "aws-step-functions",
+    "officialName": "AWS Step Functions",
+    "displayName": "AWS Step Functions",
+    "category": "Application Integration",
+    "aliases": ["Step Functions", "SFN"]
+  },
+  {
+    "serviceId": "amazon-ecs",
+    "officialName": "Amazon Elastic Container Service",
+    "displayName": "Amazon Elastic Container Service",
+    "category": "Containers",
+    "aliases": ["ECS", "Elastic Container Service"]
+  },
+  {
+    "serviceId": "amazon-eks",
+    "officialName": "Amazon Elastic Kubernetes Service",
+    "displayName": "Amazon Elastic Kubernetes Service",
+    "category": "Containers",
+    "aliases": ["EKS", "Elastic Kubernetes Service", "Kubernetes"]
+  },
+  {
+    "serviceId": "aws-fargate",
+    "officialName": "AWS Fargate",
+    "displayName": "AWS Fargate",
+    "category": "Containers",
+    "aliases": ["Fargate"]
+  },
+  {
+    "serviceId": "aws-iam",
+    "officialName": "AWS Identity and Access Management",
+    "displayName": "AWS Identity and Access Management",
+    "category": "Security, Identity & Compliance",
+    "aliases": ["IAM", "Identity and Access Management"]
+  },
+  {
+    "serviceId": "aws-iam-identity-center",
+    "officialName": "AWS IAM Identity Center",
+    "displayName": "AWS IAM Identity Center",
+    "category": "Security, Identity & Compliance",
+    "aliases": ["IAM Identity Center", "SSO", "AWS SSO"]
+  },
+  {
+    "serviceId": "aws-kms",
+    "officialName": "AWS Key Management Service",
+    "displayName": "AWS Key Management Service",
+    "category": "Security, Identity & Compliance",
+    "aliases": ["KMS", "Key Management Service"]
+  },
+  {
+    "serviceId": "aws-secrets-manager",
+    "officialName": "AWS Secrets Manager",
+    "displayName": "AWS Secrets Manager",
+    "category": "Security, Identity & Compliance",
+    "aliases": ["Secrets Manager", "Secrets"]
+  },
+  {
+    "serviceId": "aws-certificate-manager",
+    "officialName": "AWS Certificate Manager",
+    "displayName": "AWS Certificate Manager",
+    "category": "Security, Identity & Compliance",
+    "aliases": ["ACM", "Certificate Manager"]
+  },
+  {
+    "serviceId": "amazon-cloudwatch",
+    "officialName": "Amazon CloudWatch",
+    "displayName": "Amazon CloudWatch",
+    "category": "Management & Governance",
+    "aliases": ["CloudWatch", "CW"]
+  },
+  {
+    "serviceId": "aws-cloudtrail",
+    "officialName": "AWS CloudTrail",
+    "displayName": "AWS CloudTrail",
+    "category": "Management & Governance",
+    "aliases": ["CloudTrail"]
+  },
+  {
+    "serviceId": "aws-config",
+    "officialName": "AWS Config",
+    "displayName": "AWS Config",
+    "category": "Management & Governance",
+    "aliases": ["Config"]
+  },
+  {
+    "serviceId": "aws-organizations",
+    "officialName": "AWS Organizations",
+    "displayName": "AWS Organizations",
+    "category": "Management & Governance",
+    "aliases": ["Organizations", "AWS Orgs"]
+  },
+  {
+    "serviceId": "aws-control-tower",
+    "officialName": "AWS Control Tower",
+    "displayName": "AWS Control Tower",
+    "category": "Management & Governance",
+    "aliases": ["Control Tower", "Landing Zone"]
+  },
+  {
+    "serviceId": "aws-systems-manager",
+    "officialName": "AWS Systems Manager",
+    "displayName": "AWS Systems Manager",
+    "category": "Management & Governance",
+    "aliases": ["Systems Manager", "SSM", "Parameter Store", "Session Manager"]
+  },
+  {
+    "serviceId": "aws-codebuild",
+    "officialName": "AWS CodeBuild",
+    "displayName": "AWS CodeBuild",
+    "category": "Developer Tools",
+    "aliases": ["CodeBuild"]
+  },
+  {
+    "serviceId": "aws-codepipeline",
+    "officialName": "AWS CodePipeline",
+    "displayName": "AWS CodePipeline",
+    "category": "Developer Tools",
+    "aliases": ["CodePipeline"]
+  },
+  {
+    "serviceId": "aws-codedeploy",
+    "officialName": "AWS CodeDeploy",
+    "displayName": "AWS CodeDeploy",
+    "category": "Developer Tools",
+    "aliases": ["CodeDeploy"]
+  },
+  {
+    "serviceId": "amazon-ecr",
+    "officialName": "Amazon Elastic Container Registry",
+    "displayName": "Amazon Elastic Container Registry",
+    "category": "Containers",
+    "aliases": ["ECR", "Elastic Container Registry"]
+  }
+]

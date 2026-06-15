@@ -22,6 +22,10 @@ stencils land in OmniGraffle as tidy groups:
 | `Category Icons.gstencil` | 1 | the category badges |
 | `AWS All Icons.gstencil` | 1 (optional) | **every** icon above in one stencil — handy for searching across all of AWS at once (built with `--combined`) |
 
+The converter can also build a Lucid-style set with flatter AWS category
+stencils, visible labels, and common engineering aliases such as `VPC`, `ALB`,
+`NLB`, `IAM`, `KMS`, `S3`, `ECS`, and `EKS`.
+
 ## 20.04.30 Icons
 Light background icons converted from [AWS-Architecture-Icons_EPS_20200430](https://d1.awsstatic.com/webteam/architecture-icons/AWS-Architecture-Icons_EPS_20200430.a8ee3992514c16602e1ead879f1bdceaf1c405a1.zip) (EPS, legacy pipeline).
 
@@ -42,7 +46,10 @@ There are two ways to install stencils into OmniGraffle (thanks to [@voxpelli](h
 1. Use terminal to open the OmniGraffle stencil directory in Finder (for OmniGraffle 7.x) `open $HOME/Library/Containers/com.omnigroup.OmniGraffle7.MacAppStore/Data/Library/Application\ Support/The\ Omni\ Group/OmniGraffle/Stencils`
 2. Create a directory called `AWS` or whatever works for you.
 3. Copy the stencil files corresponding to the version of the icons you want to use into the `AWS` folder you just created. For the `26.04.30` set you can copy the whole folder — the `Architecture Service Icons/` and `Resource Icons/` sub-folders become stencil groups inside OmniGraffle.
-4. Open OmniGraffle and create awesome diagrams using the AWS Architecture Icons ;-)
+4. Quit and reopen OmniGraffle, or use **Stencils > Refresh Stencils** if the app
+   is already open.
+5. Verify install by opening the stencil sidebar and searching for common names
+   such as `Lambda`, `VPC`, `S3`, `Route 53`, or `IAM`.
 
 > **Tip:** each icon carries its service/resource name. To see the names in the
 > Stencils sidebar, switch that stencil to **list mode** (the view toggle at the
@@ -87,6 +94,8 @@ That's it. Useful options:
 	./convert.py aws-source-2026 26.04.30 --clean          # wipe output first
 	./convert.py aws-source-2026 26.04.30 --only service   # one collection (repeatable)
 	./convert.py aws-source-2026 26.04.30 --png            # embed PNG instead of vector PDF
+	./convert.py aws-source-2026 26.04.30 --visible-labels # drop icons with visible labels
+	./convert.py aws-source-2026 26.04.30-lucid --lucid    # Lucid-style category stencils
 	./convert.py aws-source-2026 26.04.30 --service-size 48 --category-size 32
 
 The combined stencil contains the same 812 icons as the per-category sets, just
@@ -94,6 +103,56 @@ gathered into a single file (it's ~1.7&nbsp;MB and duplicates the artwork, so it
 opt-in rather than built by default).
 
 Light icons are used by default; the `_Dark` variants are skipped.
+
+By default, icon names are stored as OmniGraffle object metadata and appear in
+the stencil sidebar's list mode. Use `--visible-labels` when you want each
+dropped item to be a grouped icon plus a visible text label, matching tools that
+place the service/resource name underneath the icon.
+
+### Lucid-style stencils
+
+Use `--lucid` when you want a flatter stencil library that behaves more like
+Lucidchart's AWS picker:
+
+	./convert.py aws-source-2026 26.04.30-lucid --clean --lucid
+
+This writes one `AWS - All Services.gstencil` plus one stencil per major AWS
+category, for example:
+
+		AWS - Compute.gstencil
+		AWS - Networking & Content Delivery.gstencil
+		AWS - Security, Identity & Compliance.gstencil
+		AWS - General / Groups.gstencil
+
+In Lucid-style mode, service icons, resource icons, group icons, and category
+badges are folded into the same category vocabulary instead of being split across
+separate source folders. Shapes are generated with visible labels underneath the
+icons, and their OmniGraffle names include searchable aliases from
+[`metadata/aws-services.json`](metadata/aws-services.json).
+
+The metadata file is intentionally reviewable JSON. Add aliases there instead of
+hand-editing generated `.gstencil` bundles.
+
+### Validation
+
+Run these checks before opening a PR:
+
+	python3 -m unittest discover -s tests
+	python3 validate_metadata.py --source aws-source-2026
+	python3 validate_stencils.py 26.04.30-lucid
+
+`validate_metadata.py` checks duplicate service IDs, required high-value aliases,
+and whether metadata entries match icons in the AWS source package.
+`validate_stencils.py` checks generated `.gstencil` bundles have readable plist
+data and at least one shape.
+
+### Updating for a newer AWS icon package
+
+1. Download the latest asset package from AWS and unzip it.
+2. Run the converter against the new package with a new dated output directory.
+3. Run metadata and stencil validation.
+4. Search the generated stencils in OmniGraffle for the high-value aliases above.
+5. Add only useful missing aliases to `metadata/aws-services.json`.
 
 ## 20.04.30 and older (EPS packs) — `convert.sh` (legacy)
 
