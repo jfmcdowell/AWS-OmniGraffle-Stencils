@@ -34,13 +34,13 @@ import argparse
 import gzip
 import json
 import os
+import plistlib
 import re
 import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from xml.sax.saxutils import escape as xml_escape
 
 # --- naming -----------------------------------------------------------------
 
@@ -81,6 +81,41 @@ _CATEGORY_ALIASES = {
     "Satellite": "Misc / Other",
     "Security Identity": "Security, Identity & Compliance",
 }
+
+# AWS architecture group/container styling, taken from the official AWS group
+# spec (border colour, line style, and icon/label placement). Source of truth:
+# awslabs/aws-icons-for-plantuml AWSGroupColoring definitions. Keyed by the
+# normalised source filename stem (size/theme suffix stripped, lowercased).
+# $AWS_FG_COLOR resolves to #232F3E (squid ink).
+_GROUP_STYLE_DEFAULT = ("#232F3E", "solid", "left")
+_GROUP_STYLES = {
+    "auto-scaling-group":            ("#ED7100", "dashed", "center"),
+    "aws-account":                   ("#E7157B", "solid",  "left"),
+    "aws-cloud-logo":                ("#232F3E", "solid",  "left"),
+    "aws-cloud":                     ("#232F3E", "solid",  "left"),
+    "aws-iot-greengrass-deployment": ("#7AA116", "solid",  "left"),
+    "corporate-data-center":         ("#7D8998", "solid",  "left"),
+    "ec2-instance-contents":         ("#ED7100", "solid",  "left"),
+    "private-subnet":                ("#00A4A6", "solid",  "left"),
+    "public-subnet":                 ("#7AA116", "solid",  "left"),
+    "region":                        ("#00A4A6", "dotted", "left"),
+    "server-contents":               ("#7D8998", "solid",  "left"),
+    "spot-fleet":                    ("#ED7100", "solid",  "left"),
+    "virtual-private-cloud-vpc":     ("#8C4FFF", "solid",  "left"),
+}
+
+
+def group_style_key(stem: str) -> str:
+    """Normalise a group icon filename stem to a _GROUP_STYLES lookup key."""
+    key = _SIZE_SUFFIX.sub("", stem)
+    key = _THEME_SUFFIX.sub("", key)
+    return key.replace("_", "-").lower()
+
+
+def group_style(stem: str) -> tuple[str, str, str]:
+    """(border_hex, border_style, placement) for a group icon stem."""
+    return _GROUP_STYLES.get(group_style_key(stem), _GROUP_STYLE_DEFAULT)
+
 
 _LUCID_CATEGORY_ORDER = [
     "All Services",
@@ -237,20 +272,6 @@ def render(svg: Path, dest: Path, as_png: bool) -> None:
 
 # --- plist generation -------------------------------------------------------
 
-def rtf_notes(text: str) -> str:
-    """Wrap text in the minimal RTF blob OmniGraffle stores in a Notes field."""
-    safe = text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
-    return (
-        "{\\rtf1\\ansi\\ansicpg1252\\cocoartf2512\n"
-        "{\\fonttbl\\f0\\fswiss\\fcharset0 Helvetica;}\n"
-        "{\\colortbl;\\red255\\green255\\blue255;}\n"
-        "{\\*\\expandedcolortbl;;}\n"
-        "\\pard\\tx560\\tx1120\\tx1680\\tx2240\\tx2800\\tx3360\\tx3920\\tx4480"
-        "\\tx5040\\tx5600\\tx6160\\tx6720\\pardirnatural\\partightenfactor0\n\n"
-        f"\\f0\\fs24 \\cf0 {safe}}}"
-    )
-
-
 def rtf_label(text: str) -> str:
     safe = text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
     return (
@@ -263,58 +284,57 @@ def rtf_label(text: str) -> str:
 
 
 _MAGNETS = (
-    "                    <array>\n"
-    "                        <string>{1, 1}</string>\n"
-    "                        <string>{1, -1}</string>\n"
-    "                        <string>{-1, -1}</string>\n"
-    "                        <string>{-1, 1}</string>\n"
-    "                        <string>{0, 1}</string>\n"
-    "                        <string>{0, -1}</string>\n"
-    "                        <string>{1, 0}</string>\n"
-    "                        <string>{-1, 0}</string>\n"
-    "                    </array>"
+    "{1, 1}", "{1, -1}", "{-1, -1}", "{-1, 1}",
+    "{0, 1}", "{0, -1}", "{1, 0}", "{-1, 0}",
 )
 
 
-def graphic_dict(idx: int, bounds: str, name: str, notes: str) -> str:
-    return f"""                <dict>
-                    <key>Bounds</key>
-                    <string>{bounds}</string>
-                    <key>Class</key>
-                    <string>ShapedGraphic</string>
-                    <key>ID</key>
-                    <integer>{idx + 1}</integer>
-                    <key>ImageID</key>
-                    <integer>{idx}</integer>
-                    <key>ManualSizeImage</key>
-                    <string>NO</string>
-                    <key>Magnets</key>
-{_MAGNETS}
-                    <key>Name</key>
-                    <string>{xml_escape(name)}</string>
-                    <key>Notes</key>
-                    <string>{xml_escape(notes)}</string>
-                    <key>StretchImage</key>
-                    <true/>
-                    <key>Style</key>
-                    <dict>
-                        <key>fill</key>
-                        <dict>
-                            <key>Draws</key>
-                            <string>NO</string>
-                        </dict>
-                        <key>shadow</key>
-                        <dict>
-                            <key>Draws</key>
-                            <string>NO</string>
-                        </dict>
-                        <key>stroke</key>
-                        <dict>
-                            <key>Draws</key>
-                            <string>NO</string>
-                        </dict>
-                    </dict>
-                </dict>"""
+def _blank_style() -> dict:
+    """The fill/shadow/stroke = 'don't draw' style shared by image and text
+    graphics (the icon/label provide their own visuals)."""
+    return {"fill": {"Draws": "NO"},
+            "shadow": {"Draws": "NO"},
+            "stroke": {"Draws": "NO"}}
+
+
+def _image_graphic(gid: int, image_id: int, bounds: str, name: str,
+                   *, notes: str | None = None, magnets: bool = False) -> dict:
+    """A ShapedGraphic that just renders an embedded image (icon)."""
+    d: dict = {"Bounds": bounds, "Class": "ShapedGraphic", "ID": gid,
+               "ImageID": image_id, "ManualSizeImage": "NO"}
+    if magnets:
+        d["Magnets"] = list(_MAGNETS)
+    d["Name"] = name
+    if notes is not None:
+        d["Notes"] = notes
+    d["StretchImage"] = True
+    d["Style"] = _blank_style()
+    return d
+
+
+def _label_graphic(gid: int, bounds: str, name: str, rtf: str, align: int,
+                   size: float, *, fit_resize: bool = False,
+                   glyph_anchor: bool = False) -> dict:
+    """A ShapedGraphic holding a text label."""
+    d: dict = {"Bounds": bounds, "Class": "ShapedGraphic"}
+    if fit_resize:
+        d["FitText"] = "Vertical"
+        d["Flow"] = "Resize"
+    d["FontInfo"] = {"Color": {"space": "gg22", "w": "0"},
+                     "Font": "Helvetica", "Size": float(size)}
+    d["ID"] = gid
+    d["Name"] = name
+    d["Style"] = _blank_style()
+    text: dict = {"Align": align, "Pad": 0.0, "Text": rtf}
+    if glyph_anchor:
+        text["TextAlongPathGlyphAnchor"] = "center"
+    text["VerticalPad"] = 0.0
+    d["Text"] = text
+    return d
+
+
+def graphic_dict(idx: int, bounds: str, name: str, notes: str) -> dict:
+    return _image_graphic(idx + 1, idx, bounds, name, notes=notes, magnets=True)
 
 
 _BOUNDS_RE = re.compile(
@@ -329,329 +349,204 @@ def parse_bounds(bounds: str) -> tuple[float, float, float, float]:
     return tuple(float(part) for part in m.groups())
 
 
+def fmt_bounds(x: float, y: float, w: float, h: float) -> str:
+    """OmniGraffle bounds string: '{{x, y}, {w, h}}'."""
+    return (f"{{{{{fmt_num(x)}, {fmt_num(y)}}}, "
+            f"{{{fmt_num(w)}, {fmt_num(h)}}}}}")
+
+
 def labeled_graphic_dict(idx: int, image_id: int, bounds: str,
-                         name: str, notes: str) -> str:
+                         name: str, notes: str) -> dict:
     x, y, w, h = parse_bounds(bounds)
     label_h = 30.0
     gap = 2.0
     group_w = max(w, 160.0)
     image_x = x + ((group_w - w) / 2.0)
-    image_bounds = (f"{{{{{fmt_num(image_x)}, {fmt_num(y)}}}, "
-                    f"{{{fmt_num(w)}, {fmt_num(h)}}}}}")
-    label_bounds = (f"{{{{{fmt_num(x)}, {fmt_num(y + h + gap)}}}, "
-                    f"{{{fmt_num(group_w)}, {fmt_num(label_h)}}}}}")
-    group_bounds = (f"{{{{{fmt_num(x)}, {fmt_num(y)}}}, "
-                    f"{{{fmt_num(group_w)}, {fmt_num(h + gap + label_h)}}}}}")
     group_id = (idx * 3) + 1
-    image_graphic_id = group_id + 1
-    text_graphic_id = group_id + 2
-    return f"""                <dict>
-                    <key>Bounds</key>
-                    <string>{group_bounds}</string>
-                    <key>Class</key>
-                    <string>Group</string>
-                    <key>Graphics</key>
-                    <array>
-                        <dict>
-                            <key>Bounds</key>
-                            <string>{image_bounds}</string>
-                            <key>Class</key>
-                            <string>ShapedGraphic</string>
-                            <key>ID</key>
-                            <integer>{image_graphic_id}</integer>
-                            <key>ImageID</key>
-                            <integer>{image_id}</integer>
-                            <key>ManualSizeImage</key>
-                            <string>NO</string>
-                            <key>Magnets</key>
-{_MAGNETS}
-                            <key>Name</key>
-                            <string>{xml_escape(name)}</string>
-                            <key>Notes</key>
-                            <string>{xml_escape(notes)}</string>
-                            <key>StretchImage</key>
-                            <true/>
-                            <key>Style</key>
-                            <dict>
-                                <key>fill</key>
-                                <dict>
-                                    <key>Draws</key>
-                                    <string>NO</string>
-                                </dict>
-                                <key>shadow</key>
-                                <dict>
-                                    <key>Draws</key>
-                                    <string>NO</string>
-                                </dict>
-                                <key>stroke</key>
-                                <dict>
-                                    <key>Draws</key>
-                                    <string>NO</string>
-                                </dict>
-                            </dict>
-                        </dict>
-                        <dict>
-                            <key>Bounds</key>
-                            <string>{label_bounds}</string>
-                            <key>Class</key>
-                            <string>ShapedGraphic</string>
-                            <key>FitText</key>
-                            <string>Vertical</string>
-                            <key>Flow</key>
-                            <string>Resize</string>
-                            <key>FontInfo</key>
-                            <dict>
-                                <key>Color</key>
-                                <dict>
-                                    <key>space</key>
-                                    <string>gg22</string>
-                                    <key>w</key>
-                                    <string>0</string>
-                                </dict>
-                                <key>Font</key>
-                                <string>Helvetica</string>
-                                <key>Size</key>
-                                <real>17</real>
-                            </dict>
-                            <key>ID</key>
-                            <integer>{text_graphic_id}</integer>
-                            <key>Name</key>
-                            <string>{xml_escape(name)}</string>
-                            <key>Style</key>
-                            <dict>
-                                <key>fill</key>
-                                <dict>
-                                    <key>Draws</key>
-                                    <string>NO</string>
-                                </dict>
-                                <key>shadow</key>
-                                <dict>
-                                    <key>Draws</key>
-                                    <string>NO</string>
-                                </dict>
-                                <key>stroke</key>
-                                <dict>
-                                    <key>Draws</key>
-                                    <string>NO</string>
-                                </dict>
-                            </dict>
-                            <key>Text</key>
-                            <dict>
-                                <key>Align</key>
-                                <integer>1</integer>
-                                <key>Pad</key>
-                                <real>0.0</real>
-                                <key>Text</key>
-                                <string>{xml_escape(rtf_label(name))}</string>
-                                <key>TextAlongPathGlyphAnchor</key>
-                                <string>center</string>
-                                <key>VerticalPad</key>
-                                <real>0.0</real>
-                            </dict>
-                        </dict>
-                    </array>
-                    <key>ID</key>
-                    <integer>{group_id}</integer>
-                    <key>Magnets</key>
-{_MAGNETS}
-                    <key>Name</key>
-                    <string>{xml_escape(name)}</string>
-                    <key>Notes</key>
-                    <string>{xml_escape(notes)}</string>
-                    <key>Style</key>
-                    <dict>
-                        <key>fill</key>
-                        <dict>
-                            <key>Draws</key>
-                            <string>NO</string>
-                        </dict>
-                        <key>shadow</key>
-                        <dict>
-                            <key>Draws</key>
-                            <string>NO</string>
-                        </dict>
-                        <key>stroke</key>
-                        <dict>
-                            <key>Draws</key>
-                            <string>NO</string>
-                        </dict>
-                    </dict>
-                </dict>"""
+    icon = _image_graphic(group_id + 1, image_id,
+                          fmt_bounds(image_x, y, w, h), name,
+                          notes=notes, magnets=True)
+    label = _label_graphic(group_id + 2,
+                           fmt_bounds(x, y + h + gap, group_w, label_h),
+                           name, rtf_label(name), align=1, size=17,
+                           fit_resize=True, glyph_anchor=True)
+    return {"Bounds": fmt_bounds(x, y, group_w, h + gap + label_h),
+            "Class": "Group", "Graphics": [icon, label], "ID": group_id,
+            "Magnets": list(_MAGNETS), "Name": name, "Notes": notes,
+            "Style": _blank_style()}
+
+
+# OmniGraffle stroke dash palette indices (Style/stroke/Pattern).
+_DASH_PATTERN = {"solid": 0, "dashed": 1, "dotted": 2}
+
+
+def hex_to_rgb(hex_color: str) -> tuple[str, str, str]:
+    """'#ED7100' -> ('0.929412', '0.443137', '0') as OmniGraffle colour floats."""
+    h = hex_color.lstrip("#")
+    r, g, b = (int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+    return tuple(f"{c:g}" for c in (r, g, b))
+
+
+def rtf_group_label(text: str, center: bool) -> str:
+    safe = text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
+    align = "\\qc" if center else "\\ql"
+    return (
+        "{\\rtf1\\ansi\\ansicpg1252\\cocoartf2512\n"
+        "{\\fonttbl\\f0\\fswiss\\fcharset0 Helvetica;}\n"
+        "{\\colortbl;\\red0\\green0\\blue0;}\n"
+        f"\\pard{align}\\partightenfactor0\n\n"
+        f"\\f0\\fs28 \\cf1 {safe}}}"
+    )
+
+
+def _box_style(hex_color: str, border: str) -> dict:
+    """Container-rectangle style: coloured stroke (optional dash), no fill."""
+    r, g, b = hex_to_rgb(hex_color)
+    stroke: dict = {"Color": {"b": b, "g": g, "r": r}}
+    pattern = _DASH_PATTERN.get(border, 0)
+    if pattern:
+        stroke["Pattern"] = pattern
+    stroke["Width"] = 2.0
+    return {"fill": {"Draws": "NO"}, "shadow": {"Draws": "NO"}, "stroke": stroke}
+
+
+def container_graphic_dict(idx: int, image_id: int, item: dict) -> dict:
+    """A resizable AWS group/container: styled rectangle + corner icon + label.
+
+    Renders item['bounds'] as the container box, with the group icon and label
+    positioned per item['placement'] ('left' = top-left corner, 'center' = top
+    centre). Border colour/dash come from item['color']/item['border'].
+    """
+    x, y, w, h = parse_bounds(item["bounds"])
+    iw, ih = item["icon_w"], item["icon_h"]
+    name, notes = item["name"], item["notes"]
+    color, border, placement = item["color"], item["border"], item["placement"]
+    center = placement == "center"
+    margin = 10.0
+
+    if center:
+        icon_x = x + (w - iw) / 2.0
+        icon_y = y + margin
+        label_x, label_y = x + margin, icon_y + ih + 4.0
+        label_w, label_h = w - 2 * margin, 22.0
+    else:
+        icon_x, icon_y = x + margin, y + margin
+        label_x = icon_x + iw + 8.0
+        label_y = y + margin
+        label_w = max(w - (iw + margin + 8.0) - margin, 40.0)
+        label_h = ih
+
+    group_id = (idx * 4) + 1
+    box = {"Bounds": item["bounds"], "Class": "ShapedGraphic", "ID": group_id + 1,
+           "Magnets": list(_MAGNETS), "Name": name, "Notes": notes,
+           "Shape": "Rectangle", "Style": _box_style(color, border)}
+    icon = _image_graphic(group_id + 2, image_id,
+                          fmt_bounds(icon_x, icon_y, iw, ih), name)
+    label = _label_graphic(group_id + 3,
+                           fmt_bounds(label_x, label_y, label_w, label_h),
+                           name, rtf_group_label(name, center),
+                           align=1 if center else 0, size=14)
+    return {"Bounds": item["bounds"], "Class": "Group",
+            "Graphics": [box, icon, label], "ID": group_id,
+            "Magnets": list(_MAGNETS), "Name": name, "Notes": notes,
+            "Style": _blank_style()}
 
 
 def build_plist(items: list[dict], image_ext: str,
                 canvas_w: float, canvas_h: float,
                 visible_labels: bool = False) -> bytes:
-    """items: list of {bounds, name, notes}. Returns gzipped plist bytes."""
+    """items: list of {bounds, name, notes} (or container items). Returns
+    gzipped OmniGraffle plist bytes."""
     n = len(items)
-    cw, ch = fmt_num(canvas_w), fmt_num(canvas_h)
-    if visible_labels:
-        graphics = "\n".join(
-            labeled_graphic_dict(i, i + 1, it["bounds"], it["name"], it["notes"])
-            for i, it in enumerate(items)
-        )
-    else:
-        graphics = "\n".join(
-            graphic_dict(i + 1, it["bounds"], it["name"], it["notes"])
-            for i, it in enumerate(items)
-        )
-    link_back = "\n".join("        <dict/>" for _ in range(n))
-    image_list = "\n".join(
-        f"        <string>image{i + 1}.{image_ext}</string>" for i in range(n)
-    )
+    canvas = fmt_bounds(0, 0, canvas_w, canvas_h)
+    size = f"{{{fmt_num(canvas_w)}, {fmt_num(canvas_h)}}}"
 
-    plist = f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>ApplicationVersion</key>
-    <array>
-        <string>com.omnigroup.OmniGraffle7.MacAppStore</string>
-        <string>192.21</string>
-    </array>
-    <key>GraphDocumentVersion</key>
-    <integer>16</integer>
-    <key>GuidesLocked</key>
-    <string>NO</string>
-    <key>GuidesVisible</key>
-    <string>YES</string>
-    <key>ImageCounter</key>
-    <integer>{n + 1}</integer>
-    <key>ImageLinkBack</key>
-    <array>
-{link_back}
-    </array>
-    <key>ImageList</key>
-    <array>
-{image_list}
-    </array>
-    <key>LinksVisible</key>
-    <string>NO</string>
-    <key>MagnetsVisible</key>
-    <string>NO</string>
-    <key>MasterSheets</key>
-    <array/>
-    <key>ModificationDate</key>
-    <string>2026-04-30 12:00:00 +0000</string>
-    <key>Modifier</key>
-    <string>AWS-OmniGraffle-Stencils</string>
-    <key>MovementHandleVisible</key>
-    <string>NO</string>
-    <key>NotesVisible</key>
-    <string>NO</string>
-    <key>OriginVisible</key>
-    <string>NO</string>
-    <key>PageBreaks</key>
-    <string>NO</string>
-    <key>ReadOnly</key>
-    <string>NO</string>
-    <key>Sheets</key>
-    <array>
-        <dict>
-            <key>ActiveLayerIndex</key>
-            <integer>0</integer>
-            <key>AutoAdjust</key>
-            <integer>6</integer>
-            <key>AutosizingMargin</key>
-            <integer>1</integer>
-            <key>BackgroundGraphic</key>
-            <dict>
-                <key>Bounds</key>
-                <string>{{{{0, 0}}, {{{cw}, {ch}}}}}</string>
-                <key>Class</key>
-                <string>GraffleShapes.CanvasBackgroundGraphic</string>
-                <key>ID</key>
-                <integer>0</integer>
-                <key>Style</key>
-                <dict>
-                    <key>shadow</key>
-                    <dict>
-                        <key>Draws</key>
-                        <string>NO</string>
-                    </dict>
-                    <key>stroke</key>
-                    <dict>
-                        <key>Draws</key>
-                        <string>NO</string>
-                    </dict>
-                </dict>
-            </dict>
-            <key>BaseZoom</key>
-            <integer>0</integer>
-            <key>CanvasDimensionsOrigin</key>
-            <string>{{0, 0}}</string>
-            <key>CanvasOrigin</key>
-            <string>{{0, 0}}</string>
-            <key>CanvasSize</key>
-            <string>{{{cw}, {ch}}}</string>
-            <key>CanvasSizingMode</key>
-            <integer>1</integer>
-            <key>ColumnAlign</key>
-            <integer>0</integer>
-            <key>ColumnSpacing</key>
-            <real>36</real>
-            <key>DisplayScale</key>
-            <string>1.0 pt = 1.0 px</string>
-            <key>GraphicsList</key>
-            <array>
-{graphics}
-            </array>
-            <key>GridInfo</key>
-            <dict>
-                <key>ShowsGrid</key>
-                <string>YES</string>
-                <key>SnapsToGrid</key>
-                <string>YES</string>
-            </dict>
-            <key>KeepToScale</key>
-            <false/>
-            <key>Layers</key>
-            <array>
-                <dict>
-                    <key>Lock</key>
-                    <false/>
-                    <key>Name</key>
-                    <string>Layer 1</string>
-                    <key>Print</key>
-                    <true/>
-                    <key>View</key>
-                    <true/>
-                </dict>
-            </array>
-            <key>Orientation</key>
-            <integer>2</integer>
-            <key>PrintOnePage</key>
-            <false/>
-            <key>RowAlign</key>
-            <integer>0</integer>
-            <key>RowSpacing</key>
-            <real>36</real>
-            <key>SheetTitle</key>
-            <string>Canvas 1</string>
-            <key>UniqueID</key>
-            <integer>1</integer>
-            <key>VPages</key>
-            <integer>1</integer>
-        </dict>
-    </array>
-    <key>SmartAlignmentGuidesActive</key>
-    <string>NO</string>
-    <key>SmartDistanceGuidesActive</key>
-    <string>NO</string>
-    <key>UseEntirePage</key>
-    <false/>
-    <key>useNotesKey</key>
-    <true/>
-</dict>
-</plist>
-"""
-    return gzip.compress(plist.encode("utf-8"))
+    def graphic(i: int, it: dict) -> dict:
+        if it.get("kind") == "container":
+            return container_graphic_dict(i, i + 1, it)
+        if visible_labels:
+            return labeled_graphic_dict(i, i + 1, it["bounds"], it["name"], it["notes"])
+        return graphic_dict(i + 1, it["bounds"], it["name"], it["notes"])
+
+    sheet = {
+        "ActiveLayerIndex": 0,
+        "AutoAdjust": 6,
+        "AutosizingMargin": 1,
+        "BackgroundGraphic": {
+            "Bounds": canvas,
+            "Class": "GraffleShapes.CanvasBackgroundGraphic",
+            "ID": 0,
+            "Style": {"shadow": {"Draws": "NO"}, "stroke": {"Draws": "NO"}},
+        },
+        "BaseZoom": 0,
+        "CanvasDimensionsOrigin": "{0, 0}",
+        "CanvasOrigin": "{0, 0}",
+        "CanvasSize": size,
+        "CanvasSizingMode": 1,
+        "ColumnAlign": 0,
+        "ColumnSpacing": 36.0,
+        "DisplayScale": "1.0 pt = 1.0 px",
+        "GraphicsList": [graphic(i, it) for i, it in enumerate(items)],
+        "GridInfo": {"ShowsGrid": "YES", "SnapsToGrid": "YES"},
+        "KeepToScale": False,
+        "Layers": [{"Lock": False, "Name": "Layer 1", "Print": True, "View": True}],
+        "Orientation": 2,
+        "PrintOnePage": False,
+        "RowAlign": 0,
+        "RowSpacing": 36.0,
+        "SheetTitle": "Canvas 1",
+        "UniqueID": 1,
+        "VPages": 1,
+    }
+    doc = {
+        "ApplicationVersion": ["com.omnigroup.OmniGraffle7.MacAppStore", "192.21"],
+        "GraphDocumentVersion": 16,
+        "GuidesLocked": "NO",
+        "GuidesVisible": "YES",
+        "ImageCounter": n + 1,
+        "ImageLinkBack": [{} for _ in range(n)],
+        "ImageList": [f"image{i + 1}.{image_ext}" for i in range(n)],
+        "LinksVisible": "NO",
+        "MagnetsVisible": "NO",
+        "MasterSheets": [],
+        "ModificationDate": "2026-04-30 12:00:00 +0000",
+        "Modifier": "AWS-OmniGraffle-Stencils",
+        "MovementHandleVisible": "NO",
+        "NotesVisible": "NO",
+        "OriginVisible": "NO",
+        "PageBreaks": "NO",
+        "ReadOnly": "NO",
+        "Sheets": [sheet],
+        "SmartAlignmentGuidesActive": "NO",
+        "SmartDistanceGuidesActive": "NO",
+        "UseEntirePage": False,
+        "useNotesKey": True,
+    }
+    return gzip.compress(plistlib.dumps(doc))
 
 
 # --- stencil assembly -------------------------------------------------------
 
 GRID_COLS = 10
 GRID_GAP = 20.0
+
+
+def _render_icons(svgs: list[Path], out_dir: Path, ext: str,
+                  as_png: bool) -> list[tuple[float, float]]:
+    """Render every svg into out_dir/imageN.<ext> (parallel; rsvg is
+    single-threaded per call) and return each icon's (width, height).
+    Drops stale images first so a shrunk icon set leaves no orphans."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for old in out_dir.glob("image*.*"):
+        old.unlink()
+
+    def work(arg):
+        i, svg = arg
+        render(svg, out_dir / f"image{i + 1}.{ext}", as_png)
+        return svg_size(svg)
+
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
+        return list(pool.map(work, enumerate(svgs)))
 
 
 def build_stencil(svgs: list[Path], out_dir: Path, as_png: bool,
@@ -661,22 +556,8 @@ def build_stencil(svgs: list[Path], out_dir: Path, as_png: bool,
     """Render every svg in `svgs` into a single .gstencil at out_dir."""
     if not svgs:
         return 0
-    out_dir.mkdir(parents=True, exist_ok=True)
     ext = "png" if as_png else "pdf"
-
-    # drop stale images from a previous build so a shrunk icon set leaves no orphans
-    for old in out_dir.glob("image*.*"):
-        old.unlink()
-
-    # render images (in parallel; rsvg is single-threaded per call)
-    def work(arg):
-        i, svg = arg
-        dest = out_dir / f"image{i + 1}.{ext}"
-        render(svg, dest, as_png)
-        return svg_size(svg)
-
-    with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
-        sizes = list(pool.map(work, enumerate(svgs)))
+    sizes = _render_icons(svgs, out_dir, ext, as_png)
 
     # uniform cell sized to the largest icon, so mixed sizes never overlap
     label_h = 36.0 if visible_labels else 0.0
@@ -691,14 +572,51 @@ def build_stencil(svgs: list[Path], out_dir: Path, as_png: bool,
         y = row * cell_h
         max_right = max(max_right, x + w)
         max_bottom = max(max_bottom, y + h + label_h)
-        bounds = (f"{{{{{fmt_num(x)}, {fmt_num(y)}}}, "
-                  f"{{{fmt_num(w)}, {fmt_num(h)}}}}}")
         official_name = derive_name(svg.stem)
         name = searchable_name(official_name, metadata or {}, category)
-        items.append({"bounds": bounds, "name": name, "notes": name})
+        items.append({"bounds": fmt_bounds(x, y, w, h), "name": name, "notes": name})
 
     (out_dir / "data.plist").write_bytes(
         build_plist(items, ext, max_right, max_bottom, visible_labels))
+    return len(items)
+
+
+GROUP_COLS = 4
+GROUP_BOX_W = 200.0
+GROUP_BOX_H = 160.0
+GROUP_BOX_GAP = 30.0
+
+
+def build_group_stencil(svgs: list[Path], out_dir: Path, as_png: bool,
+                        metadata: dict[str, dict] | None = None,
+                        category: str | None = None) -> int:
+    """Render group icons as resizable AWS container shapes (border + corner
+    icon + label) rather than plain labelled badges."""
+    if not svgs:
+        return 0
+    ext = "png" if as_png else "pdf"
+    sizes = _render_icons(svgs, out_dir, ext, as_png)
+
+    cell_w = GROUP_BOX_W + GROUP_BOX_GAP
+    cell_h = GROUP_BOX_H + GROUP_BOX_GAP
+
+    items = []
+    max_right = max_bottom = 0.0
+    for i, (svg, (iw, ih)) in enumerate(zip(svgs, sizes)):
+        col, row = i % GROUP_COLS, i // GROUP_COLS
+        x, y = col * cell_w, row * cell_h
+        max_right = max(max_right, x + GROUP_BOX_W)
+        max_bottom = max(max_bottom, y + GROUP_BOX_H)
+        bounds = fmt_bounds(x, y, GROUP_BOX_W, GROUP_BOX_H)
+        color, border, placement = group_style(svg.stem)
+        official_name = derive_name(svg.stem)
+        name = searchable_name(official_name, metadata or {}, category)
+        items.append({"bounds": bounds, "name": name, "notes": name,
+                      "kind": "container", "icon_w": iw, "icon_h": ih,
+                      "color": color, "border": border, "placement": placement})
+
+    (out_dir / "data.plist").write_bytes(
+        build_plist(items, ext, max_right, max_bottom))
     return len(items)
 
 
@@ -807,24 +725,30 @@ def collect_category(root: Path, size: str) -> list[Path]:
     return sorted_svgs(size_dir.glob("*.svg"))
 
 
-def do_service(root: Path, out: Path, as_png: bool, size: str,
-               visible_labels: bool, metadata: dict[str, dict]) -> list[str]:
-    dest = out / "Architecture Service Icons"
-    groups = collect_service(root, size)
+def _do_collection(prefix: str, dest_name: str,
+                   groups: list[tuple[str, list[Path]]], out: Path, as_png: bool,
+                   visible_labels: bool, metadata: dict[str, dict]) -> list[str]:
+    """Build one .gstencil per category group under out/<dest_name>."""
+    dest = out / dest_name
     return [
-        f"  Service/{normalize_category(label)}: {build_stencil(svgs, dest / f'{normalize_category(label)}.gstencil', as_png, visible_labels, metadata, label)}"
+        f"  {prefix}/{normalize_category(label)}: "
+        f"{build_stencil(svgs, dest / f'{normalize_category(label)}.gstencil', as_png, visible_labels, metadata, label)}"
         for label, svgs in groups
     ]
+
+
+def do_service(root: Path, out: Path, as_png: bool, size: str,
+               visible_labels: bool, metadata: dict[str, dict]) -> list[str]:
+    return _do_collection("Service", "Architecture Service Icons",
+                          collect_service(root, size), out, as_png,
+                          visible_labels, metadata)
 
 
 def do_resource(root: Path, out: Path, as_png: bool,
                 visible_labels: bool, metadata: dict[str, dict]) -> list[str]:
-    dest = out / "Resource Icons"
-    groups = collect_resource(root)
-    return [
-        f"  Resource/{normalize_category(label)}: {build_stencil(svgs, dest / f'{normalize_category(label)}.gstencil', as_png, visible_labels, metadata, label)}"
-        for label, svgs in groups
-    ]
+    return _do_collection("Resource", "Resource Icons",
+                          collect_resource(root), out, as_png,
+                          visible_labels, metadata)
 
 
 def do_group(root: Path, out: Path, as_png: bool,
@@ -888,9 +812,15 @@ def do_lucid(root: Path, out: Path, as_png: bool,
     groups = lucid_groups(root, service_size, category_size)
     log: list[str] = []
     all_svgs: list[Path] = []
+    group_svgs = collect_group(root)
     for category, svgs in groups:
-        n = build_stencil(svgs, out / f"AWS - {stencil_filename(category)}.gstencil", as_png,
-                          visible_labels=True, metadata=metadata, category=category)
+        path = out / f"AWS - {stencil_filename(category)}.gstencil"
+        if category == "General / Groups":
+            # Render as real resizable AWS containers, not labelled badges.
+            n = build_group_stencil(group_svgs, path, as_png, metadata, category)
+        else:
+            n = build_stencil(svgs, path, as_png,
+                              visible_labels=True, metadata=metadata, category=category)
         log.append(f"  AWS - {category}: {n}")
         all_svgs.extend(svgs)
 

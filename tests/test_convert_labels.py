@@ -60,5 +60,45 @@ class VisibleLabelTests(unittest.TestCase):
         )
 
 
+class GroupContainerTests(unittest.TestCase):
+    def test_group_style_maps_known_icons_and_strips_suffixes(self):
+        self.assertEqual(convert.group_style("Region_32"), ("#00A4A6", "dotted", "left"))
+        self.assertEqual(convert.group_style("AWS-Cloud-logo_32_Dark"),
+                         ("#232F3E", "solid", "left"))
+        self.assertEqual(convert.group_style("Auto-Scaling-group_32"),
+                         ("#ED7100", "dashed", "center"))
+        # AWS-Cloud must not be shadowed by AWS-Cloud-logo
+        self.assertEqual(convert.group_style("AWS-Cloud_32"), ("#232F3E", "solid", "left"))
+
+    def test_group_style_unknown_falls_back_to_default(self):
+        self.assertEqual(convert.group_style("Some-Future-Group_32"),
+                         convert._GROUP_STYLE_DEFAULT)
+
+    def test_hex_to_rgb(self):
+        self.assertEqual(convert.hex_to_rgb("#000000"), ("0", "0", "0"))
+        self.assertEqual(convert.hex_to_rgb("#FFFFFF"), ("1", "1", "1"))
+
+    def test_container_item_emits_styled_box_icon_and_label(self):
+        item = {
+            "bounds": "{{0, 0}, {200, 160}}",
+            "name": "Region",
+            "notes": "Region",
+            "kind": "container",
+            "icon_w": 40, "icon_h": 40,
+            "color": "#00A4A6", "border": "dotted", "placement": "left",
+        }
+        data = gzip.decompress(convert.build_plist([item], "pdf", 200, 160))
+        plist = plistlib.loads(data)
+        group = plist["Sheets"][0]["GraphicsList"][0]
+        self.assertEqual(group["Class"], "Group")
+        box, icon, text = group["Graphics"]
+        self.assertEqual(box["Shape"], "Rectangle")
+        self.assertEqual(box["Style"]["stroke"]["Pattern"], 2)  # dotted
+        self.assertEqual(box["Style"]["stroke"]["Color"]["r"], "0")
+        self.assertEqual(icon["ImageID"], 1)
+        self.assertEqual(text["Text"]["Align"], 0)  # left
+        self.assertIn("Region", text["Text"]["Text"])
+
+
 if __name__ == "__main__":
     unittest.main()
